@@ -1,7 +1,11 @@
+import json
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException,Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import asyncio
 import uvicorn
@@ -82,6 +86,72 @@ async def infer_endpoint(request: InferRequest):
     except Exception as e:
         # 捕获异常并返回错误信息
         raise HTTPException(status_code=500, detail=f"推理失败: {str(e)}")
+
+
+@app.post("/infer-stream")
+async def infer_stream_endpoint(request: InferRequest):
+    global model
+    if model is None:
+        raise HTTPException(status_code=500, detail="模型未加载，请稍后再试！")
+
+    try:
+        # 构造消息格式
+        messages = [
+            {"role": "system", "content": "你是一个AI助手，回答简洁准确，不要编造。"},
+            {"role": "user", "content": request.prompt}
+        ]
+
+        # 调用流式推理方法
+        def generate_stream():
+            for new_text in model.infer_stream(messages):
+                yield new_text
+
+        # 返回流式响应
+        return StreamingResponse(generate_stream(), media_type="text/plain")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"流式推理失败: {str(e)}")
+
+# 流式批量推理接口  高并发
+@app.post("/chat/stream")
+async def chat_stream(request: InferRequest):
+    """
+    接口示例：等全部 token 生成完成后返回完整 JSON，并打印首 token时间和全部完成时间
+    """
+    import time
+    global model
+    if model is None:
+        raise HTTPException(status_code=500, detail="模型未加载，请稍后再试！")
+
+    try:
+        # 构造消息格式
+        messages = [
+            {"role": "system", "content": "你是一个AI助手，回答简洁准确，不要编造。"},
+            {"role": "user", "content": request.prompt}
+        ]
+
+        result_tokens = []
+        first_token_time = None
+        start_time = time.time()  # 开始总计时
+
+        async for token in model.async_stream_infer(messages):
+            if first_token_time is None:
+                first_token_time = time.time()
+                print(f"首 token 时间: {first_token_time - start_time:.4f} 秒")
+            result_tokens.append(token)
+
+        end_time = time.time()
+        print(f"接收所有 token 完成时间: {end_time - start_time:.4f} 秒")
+
+        # 组成完整文本
+        full_text = "".join(result_tokens)
+
+        return {"text": full_text}
+
+    except Exception as e:
+        import traceback
+        print(f"调用堆栈：{traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=f"流式推理失败: {str(e)}")
+
 
 @app.get("/metrics")
 async def metrics():

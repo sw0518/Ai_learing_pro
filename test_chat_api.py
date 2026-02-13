@@ -43,7 +43,7 @@ async def run_concurrent_tests(n_users, base_url, prompt):
 
 
 if __name__ == "__main__":
-    n_users = 20  # 并发用户数
+    n_users = 10  # 并发用户数
     base_url = "http://127.0.0.1:9000"  # API 服务地址（注意端口号）
     # 定义三个不同长度的 prompt
     prompts = [
